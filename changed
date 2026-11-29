@@ -1,0 +1,499 @@
+#include <iostream>
+#include <string>
+#include <fstream>
+#include <iomanip>
+#include <cmath>
+#include <conio.h>
+#include <windows.h>
+
+
+using namespace std;
+
+const int MAX_TASKS = 50;
+const int MAX_HOURS = 168;
+
+struct Task {
+    string name;
+    double deadline;
+    double duration;
+    int quadrant;
+    bool completed;
+    double hours_run;
+    int state;
+};
+
+void enableAnsiColors() {
+    HANDLE hOut = GetStdHandle(STD_OUTPUT_HANDLE);
+    DWORD dwMode = 0;
+    GetConsoleMode(hOut, &dwMode);
+    dwMode |= ENABLE_VIRTUAL_TERMINAL_PROCESSING;
+    SetConsoleMode(hOut, dwMode);
+}
+
+bool isUsernameTaken(const string& username) {
+    ifstream usersIn("users.txt");
+    string savedUser, savedPass;
+    if (usersIn.is_open()) {
+        while (getline(usersIn, savedUser) && getline(usersIn, savedPass)) {
+            if (savedUser == username) {
+                usersIn.close();
+                return true;
+            }
+        }
+        usersIn.close();
+    }
+    return false;
+}
+
+bool verifyCredentials(const string& username, const string& password) {
+    ifstream usersIn("users.txt");
+    string savedUser, savedPass;
+    if (usersIn.is_open()) {
+        while (getline(usersIn, savedUser) && getline(usersIn, savedPass)) {
+            if (savedUser == username && savedPass == password) {
+                usersIn.close();
+                return true;
+            }
+        }
+        usersIn.close();
+    }
+    return false;
+}
+
+bool authenticateUser(string& username, bool& isGuest) {
+    int authChoice = 0;
+    cout << "\n1. Login\n2. Sign Up\n3. Guest Profile\nChoice: ";
+    cin >> authChoice;
+    while (authChoice < 1 || authChoice > 3) {
+        cout << "Invalid choice! Enter 1, 2, or 3: ";
+        cin >> authChoice;
+    }
+    cin.ignore(1000, '\n');
+
+    if (authChoice == 1) {
+        isGuest = false;
+        string password;
+        for (int attempt = 1; attempt <= 3; attempt++) {
+            cout << "\n[Attempt " << attempt << "/3]\n";
+            cout << "Username: ";
+            getline(cin, username);
+            cout << "Password: ";
+            getline(cin, password);
+
+            if (verifyCredentials(username, password)) {
+                cout << "Login successful! Welcome, " << username << ".\n";
+                return true;
+            }
+            cout << "Incorrect username or password.\n";
+        }
+        cout << "\nInvalid username or password! Access denied.\n";
+        return false;
+    }
+    else if (authChoice == 2) {
+        isGuest = false;
+        cout << "Choose a Username: ";
+        getline(cin, username);
+
+        while (username.empty() || isUsernameTaken(username)) {
+            cout << "No, username already taken! Enter another username: ";
+            getline(cin, username);
+        }
+
+        string password, confirmPass;
+        while (true) {
+            cout << "Enter Password: ";
+            getline(cin, password);
+            cout << "Confirm Password: ";
+            getline(cin, confirmPass);
+
+            if (!password.empty() && password == confirmPass) {
+                break;
+            }
+            cout << "Passwords do not match! Try again.\n";
+        }
+
+        ofstream usersOut("users.txt", ios::app);
+        if (usersOut.is_open()) {
+            usersOut << username << endl;
+            usersOut << password << endl;
+            usersOut.close();
+        }
+        cout << "Account created successfully! Welcome, " << username << ".\n";
+        return true;
+    }
+    else {
+        isGuest = true;
+        username = "Guest";
+        cout << "Continuing in Guest Mode (History will not be saved).\n";
+        return true;
+    }
+}
+
+void saveFile(Task task[], int taskCount, const string& username, bool isGuest) {
+    if (isGuest || taskCount <= 0) {
+        return;
+    }
+
+    ofstream fileOut((username + "_weekly_history.txt").c_str(), ios::app);
+    if (!fileOut.is_open()) {
+        return;
+    }
+
+    for (int i = 0; i < taskCount; i++) {
+        if (task[i].state == -1) {
+            continue;
+        }
+        fileOut << task[i].name << "\n"
+            << task[i].duration << "\n"
+            << task[i].deadline << "\n"
+            << task[i].quadrant << "\n"
+            << task[i].completed << endl;
+    }
+    fileOut.close();
+}
+
+void viewHistory(const string& username) {
+    ifstream fileIn((username + "_weekly_history.txt").c_str());
+    if (!fileIn.is_open()) {
+        cout << "No history found.\n";
+        return;
+    }
+
+    cout << "\nHISTORY (" << username << ")\n";
+    string tName;
+    double tDur, tDead;
+    int tQuad;
+    bool tComp;
+    int idx = 1;
+
+    while (getline(fileIn, tName)) {
+        if (!(fileIn >> tDur >> tDead >> tQuad >> tComp)) {
+            break;
+        }
+        fileIn.ignore(1000, '\n');
+
+        cout << idx++ << ". " << setw(16) << left << tName
+            << " | " << tDur << "h / DL:" << tDead << "h | P" << tQuad << " | "
+            << (tComp ? "DONE" : "MISSED") << endl;
+    }
+
+    if (idx == 1) {
+        cout << "History is empty.\n";
+    }
+    fileIn.close();
+}
+
+void addTask(Task task[], int& taskCount, bool singleInject = false) {
+    char choice = 'n';
+    do {
+        if (taskCount >= MAX_TASKS) {
+            cout << "Max 50 tasks reached.\n";
+            return;
+        }
+        if (!singleInject) {
+            cin.ignore(1000, '\n');
+        }
+        cout << "Task Name: ";
+        getline(cin, task[taskCount].name);
+
+        do {
+            cout << "Deadline (1-168h): ";
+            cin >> task[taskCount].deadline;
+        } while (task[taskCount].deadline <= 0 || task[taskCount].deadline > MAX_HOURS);
+
+        do {
+            cout << "Duration (hours): ";
+            cin >> task[taskCount].duration;
+        } while (task[taskCount].duration <= 0);
+
+        int imp, urg;
+        cout << "Important (1/0) & Urgent (1/0): ";
+        cin >> imp >> urg;
+
+        if (imp == 1 && urg == 1) {
+            task[taskCount].quadrant = 1;
+        }
+        else if (imp == 0 && urg == 1) {
+            task[taskCount].quadrant = 2;
+        }
+        else if (imp == 1 && urg == 0) {
+            task[taskCount].quadrant = 3;
+        }
+        else {
+            task[taskCount].quadrant = 4;
+        }
+
+        task[taskCount].completed = false;
+        task[taskCount].hours_run = 0;
+        task[taskCount].state = 1;
+        taskCount++;
+
+        if (singleInject) {
+            break;
+        }
+
+        cout << "Add another? (c = yes, any key = run): ";
+        cin >> choice;
+    } while (choice == 'c' || choice == 'C');
+}
+
+void filterImpossibleTasks(Task task[], int taskCount) {
+    for (int i = 0; i < taskCount; i++) {
+        if (task[i].state == 1 && task[i].duration > task[i].deadline) {
+            cout << "\n[!] IMPOSSIBLE: " << task[i].name
+                << " (" << task[i].duration << "h > " << task[i].deadline << "h)\n";
+            cout << "1. Cut to " << task[i].deadline << "h   2. Discard: ";
+            int c;
+            cin >> c;
+            while (c != 1 && c != 2) {
+                cin >> c;
+            }
+            if (c == 1) {
+                task[i].duration = task[i].deadline;
+            }
+            else {
+                task[i].state = -1;
+            }
+        }
+    }
+}
+
+void sortTasks(Task task[], int taskCount, int algoChoice) {
+    for (int i = 0; i < taskCount - 1; i++) {
+        for (int j = 0; j < taskCount - i - 1; j++) {
+            bool shouldSwap = false;
+            if (task[j].quadrant > task[j + 1].quadrant) {
+                shouldSwap = true;
+            }
+            else if (algoChoice == 2 && task[j].quadrant == task[j + 1].quadrant) {
+                double rem1 = (task[j].state == 1 || task[j].state == 2) ? (task[j].duration - task[j].hours_run) : 999999;
+                double rem2 = (task[j + 1].state == 1 || task[j + 1].state == 2) ? (task[j + 1].duration - task[j + 1].hours_run) : 999999;
+                if (rem1 > rem2) {
+                    shouldSwap = true;
+                }
+            }
+
+            if (shouldSwap) {
+                Task temp = task[j];
+                task[j] = task[j + 1];
+                task[j + 1] = temp;
+            }
+        }
+    }
+}
+
+void printLoadingBar(double hoursRun, double duration, int quadrant) {
+    int blocks = 14;
+    int filled = (duration > 0) ? (int)((hoursRun * blocks) / duration) : blocks;
+    if (filled > blocks) {
+        filled = blocks;
+    }
+
+    string barColor = "\033[47m";
+    if (quadrant == 1) {
+        barColor = "\033[42m";
+    }
+    else if (quadrant == 2) {
+        barColor = "\033[41m";
+    }
+    else if (quadrant == 3) {
+        barColor = "\033[44m";
+    }
+
+    cout << "[";
+    for (int i = 0; i < blocks; i++) {
+        if (i < filled) {
+            cout << barColor << " \033[0m";
+        }
+        else {
+            cout << "\033[100m \033[0m";
+        }
+    }
+
+    int pct = (duration > 0) ? (int)((hoursRun * 100) / duration) : 100;
+    if (pct > 100) {
+        pct = 100;
+    }
+    cout << "] " << setw(3) << right << pct << "%";
+}
+
+void drawNonRoundRobinSummary(Task task[], int taskCount) {
+    cout << "=== EXECUTION SUMMARY (ONE-AT-A-TIME) ===\n";
+    double projectedHour = 0;
+    int order = 1;
+
+    for (int i = 0; i < taskCount; i++) {
+        if (task[i].state == -1) {
+            continue;
+        }
+        projectedHour += task[i].duration;
+        int finishDay = ((projectedHour > 0 ? (int)ceil(projectedHour) - 1 : 0) / 24) + 1;
+
+        cout << "#" << order++ << " " << left << setw(15) << task[i].name
+            << " | Takes: " << fixed << setprecision(1) << task[i].duration << "h"
+            << " | Finishes: Day " << finishDay << " (Hr " << projectedHour << ")\n";
+    }
+    cout << "=========================================\n\n";
+}
+
+void drawDashboard(Task task[], int taskCount, double hour, int algoChoice, int splitChoice) {
+    cout << "\033[H\033[J";
+
+    if (splitChoice == 2) {
+            drawNonRoundRobinSummary(task, taskCount);
+    }
+    int day = ((hour > 0 ? (int)ceil(hour) - 1 : 0) / 24) + 1;
+    cout << "DAY " << day << "/7 | HR " << fixed << setprecision(1) << setw(5) << hour << "/168 | "
+        << (algoChoice == 2 ? "SJF" : "FCFS") << " | "
+        << (splitChoice == 1 ? "2h-RR" : "Full") << " | Press [I] to Inject Task\n\n";
+    for (int i = 0; i < taskCount; i++) {
+        if (task[i].state == -1) {
+            continue;
+        }
+        cout << "P" << task[i].quadrant << "  ";
+        cout << left << setw(16) << task[i].name;
+        printLoadingBar(task[i].hours_run, task[i].duration, task[i].quadrant);
+        cout << "  " << fixed << setprecision(1) << task[i].hours_run << "/" << task[i].duration << "h  ";
+        if (task[i].state == 2) {
+            cout << "[RUN]\n";
+        }
+        else if (task[i].state == 1) {
+            cout << "[WAIT]\n";
+        }
+        else {
+            cout << "[DONE]\n";
+        }
+    }
+}
+void runLiveScheduler(Task task[], int& taskCount, int algoChoice, int splitChoice) {
+    sortTasks(task, taskCount, algoChoice);
+    double hour = 0;
+    int rrIndex = 0;
+    while (hour < MAX_HOURS) {
+        int topQuad = 5;
+        for (int i = 0; i < taskCount; i++) {
+            if (task[i].state == 1 && task[i].hours_run < task[i].duration) {
+                if (task[i].quadrant < topQuad) {
+                    topQuad = task[i].quadrant;
+                }
+            }
+        }
+        int activeIdx = -1;
+        if (topQuad <= 4) {
+            if (splitChoice == 2) {
+                for (int i = 0; i < taskCount; i++) {
+                    if (task[i].state == 1 && task[i].quadrant == topQuad && task[i].hours_run < task[i].duration) {
+                        activeIdx = i;
+                        break;
+                    }
+                }
+            }
+            else {
+                for (int c = 0; c < taskCount; c++) {
+                    int idx = (rrIndex + c) % taskCount;
+                    if (task[idx].state == 1 && task[idx].quadrant == topQuad && task[idx].hours_run < task[idx].duration) {
+                        activeIdx = idx;
+                        rrIndex = (idx + 1) % taskCount;
+                        break;
+                    }
+                }
+            }
+        }
+        if (activeIdx == -1) {
+            drawDashboard(task, taskCount, hour, algoChoice, splitChoice);
+            cout << "\nSchedule Finished at Hour " << fixed << setprecision(1) << hour << "!\n";
+            break;
+        }
+        double rem = task[activeIdx].duration - task[activeIdx].hours_run;
+        double targetSlice = (splitChoice == 1) ? ((rem >= 2.0) ? 2.0 : rem) : rem;
+        double sliceDone = 0;
+        bool interrupted = false;
+        task[activeIdx].state = 2;
+        while (sliceDone < targetSlice && hour < MAX_HOURS) {
+            double step = ((targetSlice - sliceDone) >= 1.0) ? 1.0 : (targetSlice - sliceDone);
+            if (hour + step > MAX_HOURS) {
+                step = MAX_HOURS - hour;
+            }
+            hour += step;
+            task[activeIdx].hours_run += step;
+            sliceDone += step;
+            if (task[activeIdx].hours_run >= task[activeIdx].duration - 0.001) {
+                task[activeIdx].hours_run = task[activeIdx].duration;
+                task[activeIdx].state = 0;
+                task[activeIdx].completed = (hour <= task[activeIdx].deadline);
+            }
+            drawDashboard(task, taskCount, hour, algoChoice, splitChoice);
+            if (_kbhit()) {
+                char key = _getch();
+                if (key == 'i' || key == 'I') {
+                    cout << "\n[!] INJECT NEW TASK\n";
+                    if (task[activeIdx].state == 2) {
+                        task[activeIdx].state = 1;
+                    }
+                    addTask(task, taskCount, true);
+                    filterImpossibleTasks(task, taskCount);
+                    sortTasks(task, taskCount, algoChoice);
+                    rrIndex = 0;
+                    interrupted = true;
+                    break;
+                }
+            }
+            Sleep(350);
+        }
+        if (!interrupted && task[activeIdx].state == 2) {
+            task[activeIdx].state = 1;
+        }
+    }
+}
+int main() {
+    enableAnsiColors();
+    cout << "SMART TASK SCHEDULER\n";
+    string username;
+    bool isGuest = false;
+    if (!authenticateUser(username, isGuest)) {
+        system("pause");
+        return 0;
+    }
+    char choice;
+    do {
+        if (isGuest) {
+            cout << "\n1. Schedule Tasks   2. Exit\nChoice: ";
+        }
+        else {
+            cout << "\n1. Schedule Tasks   H. History   2. Exit\nChoice: ";
+        }
+        cin >> choice;
+        switch (choice) {
+        case '1': {
+            Task task[MAX_TASKS];
+            int taskCount = 0;
+            addTask(task, taskCount, false);
+            if (taskCount > 0) {
+                filterImpossibleTasks(task, taskCount);
+                int algoChoice, splitChoice;
+                cout << "\nAlgorithm (1 = FCFS, 2 = Smallest Job First): ";
+                cin >> algoChoice;
+                cout << "Split into 2h chunks? (1 = Yes [Round Robin], 2 = No): ";
+                cin >> splitChoice;
+                runLiveScheduler(task, taskCount, algoChoice, splitChoice);
+                saveFile(task, taskCount, username, isGuest);
+            }
+            break;
+        }
+        case 'h':
+        case 'H':
+            if (!isGuest) {
+                viewHistory(username);
+            }
+            else {
+                cout << "Invalid choice.\n";
+            }
+            break;
+        case '2':
+            break;
+        default:
+            cout << "Invalid choice.\n";
+        }
+    } while (choice != '2');
+    return 0;
+} 
